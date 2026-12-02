@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS silver_customers   (customer_id INT, name STRING, cit
 CREATE TABLE IF NOT EXISTS silver_products    (product_id INT, product_name STRING, category STRING, list_price DECIMAL(10,2));
 CREATE TABLE IF NOT EXISTS silver_orders      (order_id INT, customer_id INT, order_date DATE, status STRING);
 CREATE TABLE IF NOT EXISTS silver_order_items (order_id INT, product_id INT, quantity INT, unit_price DECIMAL(10,2));
-CREATE TABLE IF NOT EXISTS silver_rejected_orders (order_id INT, customer_id INT, order_date DATE, status STRING, reason STRING, batch_id STRING);
+CREATE TABLE IF NOT EXISTS silver_rejected_orders (order_id INT, customer_id INT, order_date DATE, status STRING, reason STRING, batch_id STRING, recovery_state STRING, attempts INT, recovered_batch STRING);
+CREATE TABLE IF NOT EXISTS silver_rejected_items (order_id INT, product_id INT, quantity INT, unit_price DECIMAL(10,2));
 CREATE TABLE IF NOT EXISTS dim_customer (customer_key INT, customer_id INT, name STRING, city STRING, signup_date DATE, valid_from DATE, valid_to DATE, is_current BOOLEAN);
 CREATE TABLE IF NOT EXISTS dim_product  (product_key INT, product_id INT, product_name STRING, category STRING, list_price DECIMAL(10,2));
 CREATE TABLE IF NOT EXISTS fact_sales (customer_key INT, product_key INT, date_key INT, order_id INT, status STRING, quantity INT, unit_price DECIMAL(10,2), line_amount DECIMAL(12,2));
@@ -46,6 +47,16 @@ SELECT CAST(date_format(d, 'yyyyMMdd') AS INT) AS date_key, d AS full_date, year
        date_format(d, 'MMMM') AS month_name, dayofweek(d) AS day_of_week
 FROM (SELECT explode(sequence(DATE'2026-01-01', DATE'2027-12-31', INTERVAL 1 DAY)) AS d)
 """)
+
+# COMMAND ----------
+
+# If silver_rejected_orders was created by an older version of this notebook, add the recovery columns once.
+existing = [c.name for c in spark.table("silver_rejected_orders").schema]
+for col, typ in [("recovery_state", "STRING"), ("attempts", "INT"), ("recovered_batch", "STRING")]:
+    if col not in existing:
+        spark.sql(f"ALTER TABLE silver_rejected_orders ADD COLUMNS ({col} {typ})")
+spark.sql("UPDATE silver_rejected_orders SET recovery_state = 'pending' WHERE recovery_state IS NULL")
+spark.sql("UPDATE silver_rejected_orders SET attempts = 0 WHERE attempts IS NULL")
 
 # COMMAND ----------
 
@@ -112,7 +123,12 @@ FROM stg_orders o LEFT JOIN silver_customers c ON o.customer_id = c.customer_id
 WHERE c.customer_id IS NULL;
 MERGE INTO silver_rejected_orders t USING stg_rejected s ON t.order_id = s.order_id
 WHEN MATCHED THEN UPDATE SET status = s.status
-WHEN NOT MATCHED THEN INSERT (order_id, customer_id, order_date, status, reason, batch_id) VALUES (s.order_id, s.customer_id, s.order_date, s.status, s.reason, s.batch_id);
+WHEN NOT MATCHED THEN INSERT (order_id, customer_id, order_date, status, reason, batch_id, recovery_state, attempts, recovered_batch)
+     VALUES (s.order_id, s.customer_id, s.order_date, s.status, s.reason, s.batch_id, 'pending', 0, NULL);
+INSERT INTO silver_rejected_items
+SELECT order_id, product_id, quantity, unit_price FROM stg_order_items
+WHERE order_id IN (SELECT order_id FROM stg_rejected)
+  AND order_id NOT IN (SELECT order_id FROM silver_rejected_items);
 MERGE INTO silver_orders t USING (SELECT * FROM stg_orders WHERE order_id NOT IN (SELECT order_id FROM stg_rejected)) s
   ON t.order_id = s.order_id
 WHEN MATCHED THEN UPDATE SET status = s.status
@@ -121,6 +137,31 @@ INSERT INTO silver_order_items
 SELECT order_id, product_id, quantity, unit_price FROM stg_order_items
 WHERE order_id IN (SELECT order_id FROM silver_orders)
   AND order_id NOT IN (SELECT order_id FROM silver_order_items)
+""")
+
+# COMMAND ----------
+
+# MAGIC %md ## Recovery: give quarantined orders another chance
+# MAGIC An order can arrive before its customer. Rejected orders (and their lines) wait in `silver_rejected_*`.
+# MAGIC When the customer exists now, the order moves into silver and gold picks it up. Same rules as `sql/02b_recover.sql`.
+# MAGIC Every step is "insert only if missing" or a plain UPDATE, so a retry after a crash is safe
+# MAGIC (the only side effect of a retry is that `attempts` can count one extra try).
+
+# COMMAND ----------
+
+run("""
+UPDATE silver_rejected_orders SET attempts = attempts + 1 WHERE recovery_state = 'pending';
+CREATE OR REPLACE TEMP VIEW stg_recoverable AS
+SELECT r.order_id FROM silver_rejected_orders r JOIN silver_customers c ON r.customer_id = c.customer_id
+WHERE r.recovery_state = 'pending';
+INSERT INTO silver_orders
+SELECT order_id, customer_id, order_date, status FROM silver_rejected_orders
+WHERE order_id IN (SELECT order_id FROM stg_recoverable) AND order_id NOT IN (SELECT order_id FROM silver_orders);
+INSERT INTO silver_order_items
+SELECT order_id, product_id, quantity, unit_price FROM silver_rejected_items
+WHERE order_id IN (SELECT order_id FROM stg_recoverable) AND order_id NOT IN (SELECT order_id FROM silver_order_items);
+UPDATE silver_rejected_orders SET recovery_state = 'recovered', recovered_batch = '{batch}'
+WHERE order_id IN (SELECT order_id FROM stg_recoverable)
 """)
 
 # COMMAND ----------

@@ -10,7 +10,13 @@ CREATE TABLE IF NOT EXISTS silver_customers   (customer_id INTEGER, name VARCHAR
 CREATE TABLE IF NOT EXISTS silver_products    (product_id INTEGER, product_name VARCHAR, category VARCHAR, list_price DECIMAL(10,2));
 CREATE TABLE IF NOT EXISTS silver_orders      (order_id INTEGER, customer_id INTEGER, order_date DATE, status VARCHAR);
 CREATE TABLE IF NOT EXISTS silver_order_items (order_id INTEGER, product_id INTEGER, quantity INTEGER, unit_price DECIMAL(10,2));
-CREATE TABLE IF NOT EXISTS silver_rejected_orders (order_id INTEGER, customer_id INTEGER, order_date DATE, status VARCHAR, reason VARCHAR, batch_id VARCHAR);
+-- Quarantine for orders that failed validation. Nothing is dropped: the order and its lines wait here.
+--   recovery_state: 'pending' (still waiting) or 'recovered' (moved into silver_orders / silver_order_items)
+--   attempts:       how many times a recovery run looked at this order and could not fix it yet
+--   recovered_batch: the batch whose recovery run fixed it
+CREATE TABLE IF NOT EXISTS silver_rejected_orders (order_id INTEGER, customer_id INTEGER, order_date DATE, status VARCHAR, reason VARCHAR, batch_id VARCHAR,
+                                                   recovery_state VARCHAR, attempts INTEGER, recovered_batch VARCHAR);
+CREATE TABLE IF NOT EXISTS silver_rejected_items (order_id INTEGER, product_id INTEGER, quantity INTEGER, unit_price DECIMAL(10,2));
 
 -- Gold. dim_customer is SCD Type 2: one row per VERSION of a customer.
 CREATE TABLE IF NOT EXISTS dim_customer (customer_key INTEGER, customer_id INTEGER, name VARCHAR, city VARCHAR,

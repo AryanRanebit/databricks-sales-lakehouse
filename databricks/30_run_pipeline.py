@@ -20,7 +20,8 @@ print("all checks passed")
 display(spark.sql("""
 SELECT 'bronze_batches' AS tbl, COUNT(*) AS n FROM workspace.sales_lakehouse.bronze_batches
 UNION ALL SELECT 'silver_orders', COUNT(*) FROM workspace.sales_lakehouse.silver_orders
-UNION ALL SELECT 'silver_rejected_orders', COUNT(*) FROM workspace.sales_lakehouse.silver_rejected_orders
+UNION ALL SELECT 'silver_rejected_orders (pending)', COUNT(*) FROM workspace.sales_lakehouse.silver_rejected_orders WHERE recovery_state = 'pending'
+UNION ALL SELECT 'silver_rejected_orders (recovered)', COUNT(*) FROM workspace.sales_lakehouse.silver_rejected_orders WHERE recovery_state = 'recovered'
 UNION ALL SELECT 'dim_customer rows', COUNT(*) FROM workspace.sales_lakehouse.dim_customer
 UNION ALL SELECT 'customers with 2 versions', COUNT(*) FROM (SELECT customer_id FROM workspace.sales_lakehouse.dim_customer GROUP BY customer_id HAVING COUNT(*)=2)
 UNION ALL SELECT 'fact_sales', COUNT(*) FROM workspace.sales_lakehouse.fact_sales

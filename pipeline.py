@@ -1,4 +1,4 @@
-"""Run the pipeline locally on DuckDB, one batch at a time: bronze -> silver -> gold -> checks.
+"""Run the pipeline locally on DuckDB, one batch at a time: bronze -> silver -> recovery -> gold -> checks.
 
     python pipeline.py            # loads batch1 then batch2 into pipeline.duckdb
     python pipeline.py            # run again: nothing changes (idempotent)
@@ -36,6 +36,7 @@ def load_batch(con, batch, as_of, raw_root=RAW):
     try:
         con.execute(sql("01_bronze.sql", **params))
         con.execute(sql("02_silver.sql", **params))
+        con.execute(sql("02b_recover.sql", **params))   # give quarantined orders another chance
         con.execute(sql("03_gold.sql", **params))
         con.execute("insert into bronze_batches (batch_id, as_of) values (?, ?)", [batch, as_of])
         con.execute("COMMIT")
@@ -43,6 +44,26 @@ def load_batch(con, batch, as_of, raw_root=RAW):
         con.execute("ROLLBACK")
         raise
     return True
+
+
+def retry_rejected(con, label="manual-retry"):
+    """Re-run recovery on its own, without loading a batch.
+
+    Use it after you fix the cause of a rejection by hand (for example you add the missing customer).
+    One transaction: if anything fails, the quarantine and silver/gold are left exactly as they were.
+    Safe to run twice: recovered orders are never copied again. Returns how many orders were recovered.
+    """
+    as_of = con.execute("select max(as_of) from bronze_batches").fetchone()[0]
+    before = con.execute("select count(*) from silver_rejected_orders where recovery_state = 'recovered'").fetchone()[0]
+    con.execute("BEGIN")
+    try:
+        con.execute(sql("02b_recover.sql", batch=label))
+        con.execute(sql("03_gold.sql", as_of=as_of))
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    return con.execute("select count(*) from silver_rejected_orders where recovery_state = 'recovered'").fetchone()[0] - before
 
 
 def checks(con):
@@ -57,5 +78,6 @@ if __name__ == "__main__":
     for name, bad in checks(con):
         print("PASS" if bad == 0 else "FAIL", name, bad)
         failed += bad != 0
+    print(con.execute("select recovery_state, count(*) as orders from silver_rejected_orders group by 1").fetchall())
     print(con.execute(sql("05_report.sql")).df().head(10))
     sys.exit(1 if failed else 0)

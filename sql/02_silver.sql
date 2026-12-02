@@ -37,15 +37,22 @@ WHEN MATCHED THEN UPDATE SET product_name = s.product_name, category = s.categor
 WHEN NOT MATCHED THEN INSERT VALUES (s.product_id, s.product_name, s.category, s.list_price);
 
 -- Rejects: orders whose customer does not exist (checked against ALL customers loaded so far).
--- Kept in their own table, not deleted, so they can be investigated.
+-- Kept in their own quarantine tables, not deleted, so they can be investigated and RECOVERED later
+-- (see 02b_recover.sql). We keep the order lines too, because lines only arrive once, with the order.
 CREATE OR REPLACE TEMP TABLE stg_rejected AS
 SELECT o.*, 'unknown customer' AS reason, '{batch}' AS batch_id
 FROM stg_orders o LEFT JOIN silver_customers c USING (customer_id)
 WHERE c.customer_id IS NULL;
 
-MERGE INTO silver_rejected_orders t USING stg_rejected s ON t.order_id = s.order_id
-WHEN MATCHED THEN UPDATE SET status = s.status
-WHEN NOT MATCHED THEN INSERT VALUES (s.order_id, s.customer_id, s.order_date, s.status, s.reason, s.batch_id);
+UPDATE silver_rejected_orders t SET status = s.status FROM stg_rejected s WHERE t.order_id = s.order_id;
+INSERT INTO silver_rejected_orders
+SELECT s.order_id, s.customer_id, s.order_date, s.status, s.reason, s.batch_id, 'pending', 0, NULL
+FROM stg_rejected s WHERE s.order_id NOT IN (SELECT order_id FROM silver_rejected_orders);
+
+INSERT INTO silver_rejected_items
+SELECT * FROM stg_order_items
+WHERE order_id IN (SELECT order_id FROM stg_rejected)
+  AND order_id NOT IN (SELECT order_id FROM silver_rejected_items);
 
 -- Good orders: new ones are inserted, existing ones get the new status.
 MERGE INTO silver_orders t USING (SELECT * FROM stg_orders WHERE order_id NOT IN (SELECT order_id FROM stg_rejected)) s

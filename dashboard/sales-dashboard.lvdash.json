@@ -1,0 +1,730 @@
+{
+  "datasets": [
+    {
+      "name": "kpis",
+      "displayName": "Headline numbers",
+      "queryLines": [
+        "SELECT ROUND(SUM(CASE WHEN f.status = 'delivered' THEN f.line_amount ELSE 0 END), 2) AS delivered_revenue,\n",
+        "       COUNT(DISTINCT f.order_id) AS orders,\n",
+        "       ROUND(SUM(CASE WHEN f.status = 'delivered' THEN f.line_amount ELSE 0 END) / COUNT(DISTINCT CASE WHEN f.status = 'delivered' THEN f.order_id END), 2) AS avg_delivered_order_value,\n",
+        "       ROUND(100.0 * COUNT(DISTINCT CASE WHEN f.status = 'returned' THEN f.order_id END) / COUNT(DISTINCT f.order_id), 1) AS return_rate_pct\n",
+        "FROM workspace.sales_lakehouse.fact_sales f"
+      ]
+    },
+    {
+      "name": "monthly_revenue",
+      "displayName": "Monthly delivered revenue",
+      "queryLines": [
+        "SELECT d.month, ROUND(SUM(f.line_amount), 2) AS revenue\n",
+        "FROM workspace.sales_lakehouse.fact_sales f JOIN workspace.sales_lakehouse.dim_date d ON f.date_key = d.date_key\n",
+        "WHERE f.status = 'delivered'\n",
+        "GROUP BY d.month\n",
+        "ORDER BY d.month"
+      ]
+    },
+    {
+      "name": "city_revenue",
+      "displayName": "Revenue by customer city (city at order time)",
+      "queryLines": [
+        "SELECT c.city, ROUND(SUM(f.line_amount), 2) AS revenue\n",
+        "FROM workspace.sales_lakehouse.fact_sales f JOIN workspace.sales_lakehouse.dim_customer c ON f.customer_key = c.customer_key\n",
+        "WHERE f.status = 'delivered'\n",
+        "GROUP BY c.city\n",
+        "ORDER BY revenue DESC"
+      ]
+    },
+    {
+      "name": "top_products",
+      "displayName": "Top 10 products",
+      "queryLines": [
+        "SELECT p.product_name, p.category, ROUND(SUM(f.line_amount), 2) AS revenue\n",
+        "FROM workspace.sales_lakehouse.fact_sales f JOIN workspace.sales_lakehouse.dim_product p ON f.product_key = p.product_key\n",
+        "WHERE f.status = 'delivered'\n",
+        "GROUP BY p.product_name, p.category\n",
+        "ORDER BY revenue DESC\n",
+        "LIMIT 10"
+      ]
+    },
+    {
+      "name": "order_status",
+      "displayName": "Orders by status",
+      "queryLines": [
+        "SELECT status, COUNT(DISTINCT order_id) AS orders\n",
+        "FROM workspace.sales_lakehouse.fact_sales\n",
+        "GROUP BY status\n",
+        "ORDER BY orders DESC"
+      ]
+    },
+    {
+      "name": "recovery_status",
+      "displayName": "Rejected orders: pending vs recovered",
+      "queryLines": [
+        "SELECT recovery_state, COUNT(*) AS orders\n",
+        "FROM workspace.sales_lakehouse.silver_rejected_orders\n",
+        "GROUP BY recovery_state\n",
+        "ORDER BY recovery_state"
+      ]
+    },
+    {
+      "name": "recovery_detail",
+      "displayName": "Rejected order detail",
+      "queryLines": [
+        "SELECT order_id, customer_id, reason, recovery_state, attempts, batch_id AS rejected_in_batch, recovered_batch\n",
+        "FROM workspace.sales_lakehouse.silver_rejected_orders\n",
+        "ORDER BY recovery_state, order_id"
+      ]
+    },
+    {
+      "name": "recovered_revenue",
+      "displayName": "Revenue brought back by recovery",
+      "queryLines": [
+        "SELECT COALESCE(ROUND(SUM(f.line_amount), 2), 0) AS recovered_revenue, COUNT(DISTINCT r.order_id) AS recovered_orders\n",
+        "FROM workspace.sales_lakehouse.silver_rejected_orders r JOIN workspace.sales_lakehouse.fact_sales f ON f.order_id = r.order_id\n",
+        "WHERE r.recovery_state = 'recovered'"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "sales-overview",
+      "displayName": "Sales lakehouse",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Sales lakehouse\n",
+                "Fake retail data. Gold tables plus the rejected-order recovery status.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-revenue",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "fields": [
+                    {
+                      "name": "delivered_revenue",
+                      "expression": "`delivered_revenue`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "delivered_revenue",
+                  "displayName": "Delivered revenue"
+                }
+              },
+              "frame": {
+                "title": "Delivered revenue",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-orders",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "fields": [
+                    {
+                      "name": "orders",
+                      "expression": "`orders`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "orders",
+                  "displayName": "Orders"
+                }
+              },
+              "frame": {
+                "title": "Orders",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 1,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-aov",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "fields": [
+                    {
+                      "name": "avg_delivered_order_value",
+                      "expression": "`avg_delivered_order_value`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "avg_delivered_order_value",
+                  "displayName": "Avg delivered order"
+                }
+              },
+              "frame": {
+                "title": "Avg delivered order",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 1,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-return",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "fields": [
+                    {
+                      "name": "return_rate_pct",
+                      "expression": "`return_rate_pct`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "return_rate_pct",
+                  "displayName": "Return rate %"
+                }
+              },
+              "frame": {
+                "title": "Return rate %",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 1,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "monthly",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "monthly_revenue",
+                  "fields": [
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "revenue",
+                      "expression": "`revenue`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "month",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "month"
+                },
+                "y": {
+                  "fieldName": "revenue",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "revenue"
+                }
+              },
+              "frame": {
+                "title": "Monthly delivered revenue",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 3,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "city",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "city_revenue",
+                  "fields": [
+                    {
+                      "name": "city",
+                      "expression": "`city`"
+                    },
+                    {
+                      "name": "revenue",
+                      "expression": "`revenue`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "city",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "city"
+                },
+                "y": {
+                  "fieldName": "revenue",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "revenue"
+                }
+              },
+              "frame": {
+                "title": "Revenue by city",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 3,
+            "width": 3,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "products",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_products",
+                  "fields": [
+                    {
+                      "name": "product_name",
+                      "expression": "`product_name`"
+                    },
+                    {
+                      "name": "revenue",
+                      "expression": "`revenue`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "product_name",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "product_name"
+                },
+                "y": {
+                  "fieldName": "revenue",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "revenue"
+                }
+              },
+              "frame": {
+                "title": "Top 10 products",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 4,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "status",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "order_status",
+                  "fields": [
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    },
+                    {
+                      "name": "orders",
+                      "expression": "`orders`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "pie",
+              "encodings": {
+                "angle": {
+                  "fieldName": "orders",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "orders"
+                },
+                "color": {
+                  "fieldName": "status",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "status"
+                }
+              },
+              "frame": {
+                "title": "Orders by status",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 8,
+            "width": 2,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "recovery-title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Order recovery\n",
+                "Rejected orders wait in quarantine. When their customer arrives in a later batch they move into silver and gold.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 13,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "recovery",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "recovery_status",
+                  "fields": [
+                    {
+                      "name": "recovery_state",
+                      "expression": "`recovery_state`"
+                    },
+                    {
+                      "name": "orders",
+                      "expression": "`orders`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "pie",
+              "encodings": {
+                "angle": {
+                  "fieldName": "orders",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "orders"
+                },
+                "color": {
+                  "fieldName": "recovery_state",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "recovery_state"
+                }
+              },
+              "frame": {
+                "title": "Pending vs recovered",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 14,
+            "width": 2,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-recovered",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "recovered_revenue",
+                  "fields": [
+                    {
+                      "name": "recovered_revenue",
+                      "expression": "`recovered_revenue`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "recovered_revenue",
+                  "displayName": "Recovered revenue"
+                }
+              },
+              "frame": {
+                "title": "Recovered revenue",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 14,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-recovered-orders",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "recovered_revenue",
+                  "fields": [
+                    {
+                      "name": "recovered_orders",
+                      "expression": "`recovered_orders`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "recovered_orders",
+                  "displayName": "Recovered orders"
+                }
+              },
+              "frame": {
+                "title": "Recovered orders",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 14,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "recovery-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "recovery_detail",
+                  "fields": [
+                    {
+                      "name": "order_id",
+                      "expression": "`order_id`"
+                    },
+                    {
+                      "name": "customer_id",
+                      "expression": "`customer_id`"
+                    },
+                    {
+                      "name": "reason",
+                      "expression": "`reason`"
+                    },
+                    {
+                      "name": "recovery_state",
+                      "expression": "`recovery_state`"
+                    },
+                    {
+                      "name": "attempts",
+                      "expression": "`attempts`"
+                    },
+                    {
+                      "name": "rejected_in_batch",
+                      "expression": "`rejected_in_batch`"
+                    },
+                    {
+                      "name": "recovered_batch",
+                      "expression": "`recovered_batch`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "order_id",
+                    "displayName": "order_id"
+                  },
+                  {
+                    "fieldName": "customer_id",
+                    "displayName": "customer_id"
+                  },
+                  {
+                    "fieldName": "reason",
+                    "displayName": "reason"
+                  },
+                  {
+                    "fieldName": "recovery_state",
+                    "displayName": "recovery_state"
+                  },
+                  {
+                    "fieldName": "attempts",
+                    "displayName": "attempts"
+                  },
+                  {
+                    "fieldName": "rejected_in_batch",
+                    "displayName": "rejected_in_batch"
+                  },
+                  {
+                    "fieldName": "recovered_batch",
+                    "displayName": "recovered_batch"
+                  }
+                ]
+              },
+              "frame": {
+                "title": "Rejected orders",
+                "showTitle": true
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 18,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    }
+  ]
+}
