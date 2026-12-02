@@ -15,4 +15,10 @@ UNION ALL SELECT 'fact -> dim_product integrity', COUNT(*) FROM fact_sales f LEF
 UNION ALL SELECT 'fact -> dim_date integrity', COUNT(*) FROM fact_sales f LEFT JOIN dim_date d USING (date_key) WHERE d.date_key IS NULL
 UNION ALL SELECT 'every clean order is in fact', COUNT(*) FROM silver_orders WHERE order_id NOT IN (SELECT order_id FROM fact_sales)
 UNION ALL SELECT 'fact lines match silver lines', ABS((SELECT COUNT(*) FROM fact_sales) - (SELECT COUNT(*) FROM silver_order_items))
-UNION ALL SELECT 'cities are tidy', COUNT(*) FROM dim_customer WHERE city <> TRIM(city) OR city <> UPPER(LEFT(city,1)) || LOWER(SUBSTR(city,2));
+UNION ALL SELECT 'cities are tidy', COUNT(*) FROM dim_customer WHERE city <> TRIM(city) OR city <> UPPER(LEFT(city,1)) || LOWER(SUBSTR(city,2))
+UNION ALL SELECT 'no pending reject has a known customer', COUNT(*) FROM silver_rejected_orders
+  WHERE recovery_state = 'pending' AND customer_id IN (SELECT customer_id FROM silver_customers)
+UNION ALL SELECT 'recovered orders are in silver', COUNT(*) FROM silver_rejected_orders
+  WHERE recovery_state = 'recovered' AND order_id NOT IN (SELECT order_id FROM silver_orders)
+UNION ALL SELECT 'quarantined lines belong to a rejected order', COUNT(*) FROM silver_rejected_items
+  WHERE order_id NOT IN (SELECT order_id FROM silver_rejected_orders);
