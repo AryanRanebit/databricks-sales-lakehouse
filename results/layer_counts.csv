@@ -1,0 +1,16 @@
+layer,table,rows
+bronze,bronze_batches,2
+bronze,bronze_customers,239
+bronze,bronze_orders,1710
+bronze,bronze_order_items,4284
+bronze,bronze_products,90
+silver,silver_customers,210
+silver,silver_orders,1676
+silver,silver_order_items,4221
+silver,silver_products,45
+silver,silver_rejected_orders,24
+silver,silver_rejected_items,63
+gold,dim_customer,218
+gold,dim_product,45
+gold,dim_date,730
+gold,fact_sales,4221

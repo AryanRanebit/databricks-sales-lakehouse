@@ -12,7 +12,7 @@ It turns messy order files into a clean star schema, loads data in batches, and 
 | | Local | Databricks Free Edition |
 |---|---|---|
 | Engine | DuckDB (`pipeline.py`, `sql/`) | Spark SQL on Delta tables (`databricks/`) |
-| Tests | 21 pytest tests + 16 SQL quality checks | the same 16 checks, run in a notebook |
+| Tests | 26 pytest tests + 16 SQL quality checks | the same 16 checks, run in a notebook |
 | Failure safety | one transaction per batch, rolls back | no multi-statement transactions, so each step is safe to retry |
 | Status | tested | run in a real workspace (notebooks, no scheduled job yet) |
 
@@ -23,8 +23,21 @@ Both give the same counts on the fake data: 1676 clean orders, 24 rejected (wait
 pip install -r requirements.txt
 python data/generate_data.py
 pytest -q
-python pipeline.py
+python pipeline.py     # loads both batches, runs the 16 checks, prints the report
+python report.py       # rewrites results/ from the same run
 ```
+
+## Results
+
+`report.py` writes the local run into `results/`: one row per table across
+bronze, silver and gold; all 16 quality checks with their failure counts; the
+recovery state; and a [summary](results/summary.md) carrying the counts above.
+They are committed so the numbers can be checked without running anything, and
+`tests/test_report.py` fails if the files stop matching the pipeline.
+
+The counts in the summary are asserted in the tests, so the README, the code
+and the committed files cannot drift apart: 1,676 clean orders, 24 rejected
+waiting in quarantine, 218 customer versions, 4,221 fact rows.
 
 ## Run on Databricks Free Edition
 Import the four files in `databricks/` as notebooks, run `00_setup_and_generate` once, then `30_run_pipeline`.

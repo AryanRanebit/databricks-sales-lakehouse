@@ -1,0 +1,17 @@
+check,failures,status
+one current row per customer,0,PASS
+every customer has a current row,0,PASS
+no overlapping customer versions,0,PASS
+customer_key unique,0,PASS
+no null prices in fact,0,PASS
+no zero or negative quantity,0,PASS
+fact -> dim_customer integrity,0,PASS
+fact customer version valid on order date,0,PASS
+fact -> dim_product integrity,0,PASS
+fact -> dim_date integrity,0,PASS
+every clean order is in fact,0,PASS
+fact lines match silver lines,0,PASS
+cities are tidy,0,PASS
+no pending reject has a known customer,0,PASS
+recovered orders are in silver,0,PASS
+quarantined lines belong to a rejected order,0,PASS
